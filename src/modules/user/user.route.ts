@@ -1,12 +1,13 @@
 import { Router } from "express";
-import { getDb } from "../../config/db.js";
+import { getCollections } from "../../config/db.js";
 import { asyncHandler, HttpError } from "../../middlewares/errorHandler.js";
-import { verifyRole } from "../../middlewares/verifyRole.js";
+
 import { getUserId, getUserRole, verifyToken } from "../../middlewares/verifyToken.js";
 import type { UserDoc } from "../../types/databaseCollectionsTypes.js";
 import { idFilter, sendResponse, serialize } from "../../utils/respond.js";
 import { cleanString } from "../../utils/validate.js";
 
+// users related apis
 const router = Router();
 
 // GET /api/users/me - profile of the logged in user. Falls back to the
@@ -14,11 +15,10 @@ const router = Router();
 router.get(
   "/me",
   verifyToken,
-  verifyRole("customer", "manager", "admin"),
   asyncHandler(async (req, res) => {
     const userId = getUserId(req);
-    const db = await getDb();
-    const user = await db.collection<UserDoc>("user").findOne(idFilter(userId)).catch(() => null);
+    const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
+    const user = await users.findOne(idFilter(userId)).catch(() => null);
     if (user) {
       return sendResponse(res, 200, "Profile fetched successfully", serialize(user));
     }
@@ -35,7 +35,6 @@ router.get(
 router.patch(
   "/me",
   verifyToken,
-  verifyRole("customer", "manager", "admin"),
   asyncHandler(async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const update: Record<string, unknown> = { updatedAt: new Date() };
@@ -52,9 +51,8 @@ router.patch(
     if (Object.keys(update).length === 1) {
       throw new HttpError(400, "Nothing to update. Send name, phone or business fields.");
     }
-    const db = await getDb();
-    const result = await db
-      .collection<UserDoc>("user")
+    const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
+    const result = await users
       .findOneAndUpdate(idFilter(getUserId(req)), { $set: update }, { returnDocument: "after" });
     if (!result) throw new HttpError(404, "User profile not found");
     sendResponse(res, 200, "Profile updated successfully", serialize(result));

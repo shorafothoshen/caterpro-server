@@ -135,3 +135,16 @@ export interface UserDoc {
   createdAt?: Date;
   updatedAt?: Date;
 }
+
+export type ContactStatus = "new" | "read" | "replied";
+
+export interface ContactMessageDoc {
+  _id?: ObjectId;
+  name: string;
+  email: string;
+  subject: string;
+  message: string;
+  status: ContactStatus;
+  createdAt: Date;
+  updatedAt: Date;
+}

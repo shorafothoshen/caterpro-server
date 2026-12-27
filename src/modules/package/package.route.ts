@@ -1,8 +1,8 @@
 import { Router } from "express";
 import { ObjectId } from "mongodb";
-import { getDb } from "../../config/db.js";
+import { getCollections } from "../../config/db.js";
 import { asyncHandler, HttpError } from "../../middlewares/errorHandler.js";
-import { verifyRole } from "../../middlewares/verifyRole.js";
+import { verifyAdmin, verifyManager, verifyManagerOrAdmin } from "../../middlewares/verifyRole.js";
 import { getUserId, getUserRole, verifyToken } from "../../middlewares/verifyToken.js";
 import type { PackageDoc, UserDoc } from "../../types/databaseCollectionsTypes.js";
 import { idFilter, sendResponse, serialize, serializeList } from "../../utils/respond.js";
@@ -14,6 +14,7 @@ import {
   validatePackagePayload,
 } from "../../utils/validate.js";
 
+// packages related apis
 const router = Router();
 
 // GET /api/packages - public. Backend search, filter, sort and pagination
@@ -24,12 +25,22 @@ router.get(
     const { page, limit, skip } = parsePagination(req.query as Record<string, unknown>);
     const filter: Record<string, unknown> = { isVisible: true, isAvailable: true };
 
+    const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const search = cleanString(req.query.search);
-    if (search) filter.name = { $regex: search, $options: "i" };
+    if (search) filter.name = { $regex: escapeRegExp(search), $options: "i" };
 
-    const category = cleanString(req.query.category);
-    if (category && category.toLowerCase() !== "all") {
-      filter.category = { $regex: `^${category}$`, $options: "i" };
+    // One category, or several comma-separated (the public filter sends
+    // every checked category, e.g. category=Wedding,Family).
+    const selectedCategories = cleanString(req.query.category)
+      .split(",")
+      .map((name) => name.trim())
+      .filter((name) => name && name.toLowerCase() !== "all");
+    if (selectedCategories.length === 1) {
+      filter.category = { $regex: `^${escapeRegExp(selectedCategories[0])}$`, $options: "i" };
+    } else if (selectedCategories.length > 1) {
+      filter.category = {
+        $in: selectedCategories.map((name) => new RegExp(`^${escapeRegExp(name)}$`, "i")),
+      };
     }
 
     const minPrice = Number(req.query.minPrice);
@@ -49,6 +60,7 @@ router.get(
     if (cleanString(req.query.featured) === "true") filter.isFeatured = true;
 
     const sortMap: Record<string, Record<string, 1 | -1>> = {
+      featured: { isFeatured: -1, rating: -1 },
       "price-asc": { pricePerPerson: 1 },
       "price-desc": { pricePerPerson: -1 },
       newest: { createdAt: -1 },
@@ -57,9 +69,9 @@ router.get(
     };
     const sort = sortMap[cleanString(req.query.sort)] ?? { createdAt: -1 };
 
-    const db = await getDb();
-    const collection = db.collection<PackageDoc>("packages");
-    const [packages, total] = await Promise.all([
+    const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
+    const collection = packages;
+    const [result, total] = await Promise.all([
       collection.find(filter).sort(sort).skip(skip).limit(limit).toArray(),
       collection.countDocuments(filter),
     ]);
@@ -67,7 +79,7 @@ router.get(
       res,
       200,
       "Packages fetched successfully",
-      serializeList(packages),
+      serializeList(result),
       paginationMeta(page, limit, total)
     );
   })
@@ -78,14 +90,14 @@ router.get(
 router.get(
   "/manager/my",
   verifyToken,
-  verifyRole("manager", "admin"),
+  verifyManagerOrAdmin,
   asyncHandler(async (req, res) => {
     const { page, limit, skip } = parsePagination(req.query as Record<string, unknown>);
     const filter =
       getUserRole(req) === "admin" ? {} : { managerId: getUserId(req) };
-    const db = await getDb();
-    const collection = db.collection<PackageDoc>("packages");
-    const [packages, total] = await Promise.all([
+    const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
+    const collection = packages;
+    const [result, total] = await Promise.all([
       collection.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).toArray(),
       collection.countDocuments(filter),
     ]);
@@ -93,7 +105,7 @@ router.get(
       res,
       200,
       "Your packages fetched successfully",
-      serializeList(packages),
+      serializeList(result),
       paginationMeta(page, limit, total)
     );
   })
@@ -104,8 +116,8 @@ router.get(
 router.get(
   "/:id",
   asyncHandler(async (req, res) => {
-    const db = await getDb();
-    const pkg = await db.collection<PackageDoc>("packages").findOne(idFilter(String(req.params.id)));
+    const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
+    const pkg = await packages.findOne(idFilter(String(req.params.id)));
     if (!pkg) throw new HttpError(404, "Package not found");
     if (!pkg.isVisible || !pkg.isAvailable) {
       // Public callers get a 404. Owner and admin access goes through
@@ -121,16 +133,15 @@ router.get(
 router.post(
   "/",
   verifyToken,
-  verifyRole("manager"),
+  verifyManager,
   asyncHandler(async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const errors = validatePackagePayload(body);
     if (errors.length) throw new HttpError(400, errors.join(", "));
 
-    const db = await getDb();
+    const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
     const managerId = getUserId(req);
-    const manager = await db
-      .collection<UserDoc>("user")
+    const manager = await users
       .findOne(idFilter(managerId))
       .catch(() => null);
 
@@ -164,20 +175,20 @@ router.post(
       createdAt: now,
       updatedAt: now,
     };
-    await db.collection<PackageDoc>("packages").insertOne(doc);
+    await packages.insertOne(doc);
     sendResponse(res, 201, "Package created successfully", serialize(doc));
   })
 );
 
 async function loadOwnedPackage(req: Parameters<Parameters<typeof asyncHandler>[0]>[0]) {
-  const db = await getDb();
-  const pkg = await db.collection<PackageDoc>("packages").findOne(idFilter(String(req.params.id)));
+  const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
+  const pkg = await packages.findOne(idFilter(String(req.params.id)));
   if (!pkg) throw new HttpError(404, "Package not found");
   const isOwner = pkg.managerId === getUserId(req);
   if (!isOwner && getUserRole(req) !== "admin") {
     throw new HttpError(403, "Forbidden. You can only manage your own packages.");
   }
-  return { db, pkg };
+  return { packages, pkg };
 }
 
 // PATCH /api/packages/:id - owning manager or admin. managerId, rating
@@ -185,12 +196,12 @@ async function loadOwnedPackage(req: Parameters<Parameters<typeof asyncHandler>[
 router.patch(
   "/:id",
   verifyToken,
-  verifyRole("manager", "admin"),
+  verifyManagerOrAdmin,
   asyncHandler(async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const errors = validatePackagePayload(body, true);
     if (errors.length) throw new HttpError(400, errors.join(", "));
-    const { db, pkg } = await loadOwnedPackage(req);
+    const { packages, pkg } = await loadOwnedPackage(req);
 
     const update: Record<string, unknown> = { updatedAt: new Date() };
     for (const field of [
@@ -219,8 +230,7 @@ router.patch(
       update.isFeatured = body.isFeatured;
     }
 
-    const result = await db
-      .collection<PackageDoc>("packages")
+    const result = await packages
       .findOneAndUpdate(idFilter(String(req.params.id)), { $set: update }, { returnDocument: "after" });
     sendResponse(res, 200, "Package updated successfully", serialize(result));
   })
@@ -230,7 +240,7 @@ router.patch(
 router.patch(
   "/:id/visibility",
   verifyToken,
-  verifyRole("admin"),
+  verifyAdmin,
   asyncHandler(async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const update: Record<string, unknown> = { updatedAt: new Date() };
@@ -240,9 +250,8 @@ router.patch(
     if (Object.keys(update).length === 1) {
       throw new HttpError(400, "Send isVisible, isFeatured or isAvailable as a boolean.");
     }
-    const db = await getDb();
-    const result = await db
-      .collection<PackageDoc>("packages")
+    const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
+    const result = await packages
       .findOneAndUpdate(idFilter(String(req.params.id)), { $set: update }, { returnDocument: "after" });
     if (!result) throw new HttpError(404, "Package not found");
     sendResponse(res, 200, "Package visibility updated successfully", serialize(result));
@@ -253,10 +262,10 @@ router.patch(
 router.delete(
   "/:id",
   verifyToken,
-  verifyRole("manager", "admin"),
+  verifyManagerOrAdmin,
   asyncHandler(async (req, res) => {
-    const { db, pkg } = await loadOwnedPackage(req);
-    await db.collection<PackageDoc>("packages").deleteOne(idFilter(String(req.params.id)));
+    const { packages, pkg } = await loadOwnedPackage(req);
+    await packages.deleteOne(idFilter(String(req.params.id)));
     sendResponse(res, 200, "Package deleted successfully", { id: String(pkg._id) });
   })
 );

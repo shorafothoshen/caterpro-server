@@ -1,12 +1,13 @@
 import { Router } from "express";
-import { getDb } from "../../config/db.js";
+import { getCollections } from "../../config/db.js";
 import { asyncHandler, HttpError } from "../../middlewares/errorHandler.js";
-import { verifyRole } from "../../middlewares/verifyRole.js";
+import { verifyAdmin } from "../../middlewares/verifyRole.js";
 import { verifyToken } from "../../middlewares/verifyToken.js";
 import type { CategoryDoc } from "../../types/databaseCollectionsTypes.js";
 import { idFilter, sendResponse, serialize, serializeList } from "../../utils/respond.js";
 import { cleanString, isNonEmptyString } from "../../utils/validate.js";
 
+// categories related apis
 const router = Router();
 
 const slugify = (name: string) =>
@@ -17,9 +18,8 @@ const slugify = (name: string) =>
 router.get(
   "/",
   asyncHandler(async (_req, res) => {
-    const db = await getDb();
-    const categories = await db
-      .collection<CategoryDoc>("categories")
+    const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
+    const result = await categories
       .aggregate([
         {
           $lookup: {
@@ -42,7 +42,7 @@ router.get(
         { $sort: { name: 1 } },
       ])
       .toArray();
-    sendResponse(res, 200, "Categories fetched successfully", serializeList(categories));
+    sendResponse(res, 200, "Categories fetched successfully", serializeList(result));
   })
 );
 
@@ -50,14 +50,14 @@ router.get(
 router.post(
   "/",
   verifyToken,
-  verifyRole("admin"),
+  verifyAdmin,
   asyncHandler(async (req, res) => {
     const body = req.body ?? {};
     if (!isNonEmptyString(body.name)) throw new HttpError(400, "name is required");
     const name = cleanString(body.name);
     const slug = cleanString(body.slug) || slugify(name);
-    const db = await getDb();
-    const existing = await db.collection<CategoryDoc>("categories").findOne({
+    const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
+    const existing = await categories.findOne({
       $or: [{ _id: slug }, { slug }, { name }],
     });
     if (existing) throw new HttpError(409, "A category with this name already exists.");
@@ -71,7 +71,7 @@ router.post(
       createdAt: now,
       updatedAt: now,
     };
-    await db.collection<CategoryDoc>("categories").insertOne(doc);
+    await categories.insertOne(doc);
     sendResponse(res, 201, "Category created successfully", serialize({ ...doc, packageCount: 0 }));
   })
 );
@@ -80,7 +80,7 @@ router.post(
 router.patch(
   "/:id",
   verifyToken,
-  verifyRole("admin"),
+  verifyAdmin,
   asyncHandler(async (req, res) => {
     const body = req.body ?? {};
     const update: Record<string, unknown> = { updatedAt: new Date() };
@@ -92,9 +92,8 @@ router.patch(
         update[field] = cleanString(body[field]);
       }
     }
-    const db = await getDb();
-    const result = await db
-      .collection<CategoryDoc>("categories")
+    const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
+    const result = await categories
       .findOneAndUpdate(idFilter(String(req.params.id)), { $set: update }, { returnDocument: "after" });
     if (!result) throw new HttpError(404, "Category not found");
     sendResponse(res, 200, "Category updated successfully", serialize(result));
@@ -105,13 +104,12 @@ router.patch(
 router.delete(
   "/:id",
   verifyToken,
-  verifyRole("admin"),
+  verifyAdmin,
   asyncHandler(async (req, res) => {
-    const db = await getDb();
-    const category = await db.collection<CategoryDoc>("categories").findOne(idFilter(String(req.params.id)));
+    const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
+    const category = await categories.findOne(idFilter(String(req.params.id)));
     if (!category) throw new HttpError(404, "Category not found");
-    const packageCount = await db
-      .collection("packages")
+    const packageCount = await packages
       .countDocuments({ category: category.name });
     if (packageCount > 0) {
       throw new HttpError(
@@ -119,7 +117,7 @@ router.delete(
         `Cannot delete this category. ${packageCount} package(s) still use it.`
       );
     }
-    await db.collection<CategoryDoc>("categories").deleteOne(idFilter(String(req.params.id)));
+    await categories.deleteOne(idFilter(String(req.params.id)));
     sendResponse(res, 200, "Category deleted successfully", { id: String(category._id) });
   })
 );

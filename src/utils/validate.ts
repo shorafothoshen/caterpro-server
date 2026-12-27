@@ -116,6 +116,23 @@ export function validateBookingPayload(body: Record<string, unknown>): string[] 
   return errors;
 }
 
+/** Contact form payload. Subject is optional (defaults to Other). */
+export function validateContactPayload(body: Record<string, unknown>): string[] {
+  const errors: string[] = [];
+  if (!isNonEmptyString(body.name)) errors.push("name is required");
+  else if (cleanString(body.name).length > 100) errors.push("name must be 100 characters or less");
+  if (!isValidEmail(body.email)) errors.push("a valid email is required");
+  if (body.subject !== undefined && cleanString(body.subject).length > 120) {
+    errors.push("subject must be 120 characters or less");
+  }
+  if (!isNonEmptyString(body.message)) errors.push("message is required");
+  else if (cleanString(body.message).length < 5) errors.push("message is too short");
+  else if (cleanString(body.message).length > 2000) {
+    errors.push("message must be 2000 characters or less");
+  }
+  return errors;
+}
+
 function startOfToday(): number {
   const now = new Date();
   now.setHours(0, 0, 0, 0);
@@ -195,6 +212,47 @@ export function checkPaymentSave(input: PaymentCheckInput): PaymentCheckResult {
     return { ok: false, statusCode: 400, message: "Payment currency must be BDT." };
   }
   return { ok: true, statusCode: 200, message: "Payment verified" };
+}
+
+export interface StripeSessionCheckInput {
+  session: unknown;
+  bookingId: string;
+  bookingTotalAmount: number;
+}
+
+/**
+ * Pure check of a Stripe Checkout Session retrieved from Stripe itself
+ * (v3). The client-sent amount/currency are never trusted on their own:
+ * the session must be paid, in BDT, for exactly the booking total
+ * (Stripe stores amount_total in poisha, BDT x 100), and its metadata
+ * bookingId must match when present (the client checkout route sets it).
+ */
+export function checkStripeSession(input: StripeSessionCheckInput): PaymentCheckResult {
+  const session = (input.session ?? {}) as Record<string, unknown>;
+  if (session.payment_status !== "paid") {
+    return { ok: false, statusCode: 400, message: "Stripe has not confirmed this payment as paid." };
+  }
+  if (String(session.currency ?? "").toLowerCase() !== "bdt") {
+    return { ok: false, statusCode: 400, message: "Stripe payment currency must be BDT." };
+  }
+  const expectedPoisha = Math.round(input.bookingTotalAmount * 100);
+  if (typeof session.amount_total !== "number" || session.amount_total !== expectedPoisha) {
+    return {
+      ok: false,
+      statusCode: 400,
+      message: "Stripe payment amount does not match the booking total.",
+    };
+  }
+  const metadata = (session.metadata ?? {}) as Record<string, unknown>;
+  const metadataBookingId = cleanString(metadata.bookingId);
+  if (metadataBookingId && metadataBookingId !== input.bookingId) {
+    return {
+      ok: false,
+      statusCode: 400,
+      message: "This Stripe session belongs to a different booking.",
+    };
+  }
+  return { ok: true, statusCode: 200, message: "Stripe payment verified" };
 }
 
 // ---------------------------------------------------------------------------

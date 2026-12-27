@@ -1,7 +1,7 @@
 import { Router } from "express";
-import { getDb } from "../../config/db.js";
+import { getCollections } from "../../config/db.js";
 import { asyncHandler, HttpError } from "../../middlewares/errorHandler.js";
-import { verifyRole } from "../../middlewares/verifyRole.js";
+import { verifyAdmin } from "../../middlewares/verifyRole.js";
 import { getUserId, verifyToken } from "../../middlewares/verifyToken.js";
 import type {
   BookingDoc,
@@ -12,22 +12,19 @@ import type {
 import { idFilter, sendResponse, serialize, serializeList } from "../../utils/respond.js";
 import { cleanString, paginationMeta, parsePagination } from "../../utils/validate.js";
 
+// admin related apis
 const router = Router();
 
 // Every admin route needs a valid token and the admin role. The
 // MentorLagbe admin stats endpoint had no auth - that gap is fixed here.
-router.use(verifyToken, verifyRole("admin"));
+router.use(verifyToken, verifyAdmin);
 
 // GET /api/admin/stats - dashboard analytics with MongoDB aggregation
 // pipelines (Challenge 3).
 router.get(
   "/stats",
   asyncHandler(async (_req, res) => {
-    const db = await getDb();
-    const users = db.collection<UserDoc>("user");
-    const packages = db.collection("packages");
-    const bookings = db.collection<BookingDoc>("bookings");
-    const payments = db.collection<PaymentDoc>("payments");
+    const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
 
     const [
       roleCounts,
@@ -143,13 +140,13 @@ router.get(
         { email: { $regex: search, $options: "i" } },
       ];
     }
-    const db = await getDb();
-    const collection = db.collection<UserDoc>("user");
-    const [users, total] = await Promise.all([
+    const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
+    const collection = users;
+    const [result, total] = await Promise.all([
       collection.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).toArray(),
       collection.countDocuments(filter),
     ]);
-    sendResponse(res, 200, "Users fetched successfully", serializeList(users), paginationMeta(page, limit, total));
+    sendResponse(res, 200, "Users fetched successfully", serializeList(result), paginationMeta(page, limit, total));
   })
 );
 
@@ -181,9 +178,8 @@ router.patch(
         throw new HttpError(400, "You cannot demote or deactivate your own admin account.");
       }
     }
-    const db = await getDb();
-    const result = await db
-      .collection<UserDoc>("user")
+    const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
+    const result = await users
       .findOneAndUpdate(idFilter(String(req.params.id)), { $set: update }, { returnDocument: "after" });
     if (!result) throw new HttpError(404, "User not found");
     sendResponse(res, 200, "User updated successfully", serialize(result));
@@ -198,13 +194,13 @@ router.get(
     const filter: Record<string, unknown> = {};
     const status = cleanString(req.query.status);
     if (status) filter.status = status;
-    const db = await getDb();
-    const collection = db.collection<BookingDoc>("bookings");
-    const [bookings, total] = await Promise.all([
+    const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
+    const collection = bookings;
+    const [result, total] = await Promise.all([
       collection.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).toArray(),
       collection.countDocuments(filter),
     ]);
-    sendResponse(res, 200, "All bookings fetched successfully", serializeList(bookings), paginationMeta(page, limit, total));
+    sendResponse(res, 200, "All bookings fetched successfully", serializeList(result), paginationMeta(page, limit, total));
   })
 );
 
@@ -213,13 +209,13 @@ router.get(
   "/transactions",
   asyncHandler(async (req, res) => {
     const { page, limit, skip } = parsePagination(req.query as Record<string, unknown>);
-    const db = await getDb();
-    const collection = db.collection<PaymentDoc>("payments");
-    const [payments, total] = await Promise.all([
+    const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
+    const collection = payments;
+    const [result, total] = await Promise.all([
       collection.find({}).sort({ createdAt: -1 }).skip(skip).limit(limit).toArray(),
       collection.countDocuments({}),
     ]);
-    sendResponse(res, 200, "All transactions fetched successfully", serializeList(payments), paginationMeta(page, limit, total));
+    sendResponse(res, 200, "All transactions fetched successfully", serializeList(result), paginationMeta(page, limit, total));
   })
 );
 

@@ -33,10 +33,6 @@ export function errorHandler(
   if (err instanceof SyntaxError) {
     return res.status(400).json({ success: false, message: "Invalid JSON body" });
   }
-  const message = err instanceof Error ? err.message : "Internal server error";
-  const body: Record<string, unknown> = { success: false, message };
-  if (process.env.NODE_ENV !== "production" && err instanceof Error) {
-    body.stack = err.stack;
-  }
-  return res.status(500).json(body);
+  console.error(err);
+  return res.status(500).json({ success: false, message: "Internal server error" });
 }

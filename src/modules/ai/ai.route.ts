@@ -1,10 +1,11 @@
 import { Router } from "express";
-import { getDb } from "../../config/db.js";
+import { getCollections } from "../../config/db.js";
 import { asyncHandler, HttpError } from "../../middlewares/errorHandler.js";
 import type { PackageDoc } from "../../types/databaseCollectionsTypes.js";
 import { sendResponse, serializeList } from "../../utils/respond.js";
 import { cleanString, parseAssistantQuery } from "../../utils/validate.js";
 
+// ai assistant related apis
 const router = Router();
 
 const bdt = (amount: number) => `BDT ${amount.toLocaleString("en-IN")}`;
@@ -40,7 +41,7 @@ router.post(
       });
     }
 
-    const db = await getDb();
+    const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
     const filter: Record<string, unknown> = { isVisible: true, isAvailable: true };
     if (query.category) {
       filter.category = { $regex: `^${query.category}$`, $options: "i" };
@@ -48,8 +49,7 @@ router.post(
     if (query.perPersonMax) {
       filter.pricePerPerson = { $lte: query.perPersonMax };
     }
-    const candidates = await db
-      .collection<PackageDoc>("packages")
+    const candidates = await packages
       .find(filter)
       .sort({ rating: -1 })
       .limit(50)

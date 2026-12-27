@@ -1,8 +1,8 @@
 import { Router } from "express";
 import { ObjectId } from "mongodb";
-import { getDb } from "../../config/db.js";
+import { getCollections } from "../../config/db.js";
 import { asyncHandler, HttpError } from "../../middlewares/errorHandler.js";
-import { verifyRole } from "../../middlewares/verifyRole.js";
+import { verifyAdmin, verifyCustomer, verifyManager } from "../../middlewares/verifyRole.js";
 import { getUserId, getUserRole, verifyToken } from "../../middlewares/verifyToken.js";
 import type {
   BookingDoc,
@@ -20,6 +20,7 @@ import {
   validateBookingPayload,
 } from "../../utils/validate.js";
 
+// bookings related apis
 const router = Router();
 
 async function listBookings(
@@ -31,13 +32,13 @@ async function listBookings(
   const { page, limit, skip } = parsePagination(query);
   const status = cleanString(query.status);
   const finalFilter = status ? { ...filter, status } : filter;
-  const db = await getDb();
-  const collection = db.collection<BookingDoc>("bookings");
-  const [bookings, total] = await Promise.all([
+  const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
+  const collection = bookings;
+  const [result, total] = await Promise.all([
     collection.find(finalFilter).sort({ createdAt: -1 }).skip(skip).limit(limit).toArray(),
     collection.countDocuments(finalFilter),
   ]);
-  sendResponse(res, 200, message, serializeList(bookings), paginationMeta(page, limit, total));
+  sendResponse(res, 200, message, serializeList(result), paginationMeta(page, limit, total));
 }
 
 // POST /api/bookings - customer only. The total is always calculated on
@@ -46,15 +47,14 @@ async function listBookings(
 router.post(
   "/",
   verifyToken,
-  verifyRole("customer"),
+  verifyCustomer,
   asyncHandler(async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const errors = validateBookingPayload(body);
     if (errors.length) throw new HttpError(400, errors.join(", "));
 
-    const db = await getDb();
-    const pkg = await db
-      .collection<PackageDoc>("packages")
+    const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
+    const pkg = await packages
       .findOne(idFilter(cleanString(body.packageId)));
     if (!pkg || !pkg.isVisible || !pkg.isAvailable) {
       throw new HttpError(404, "Package not found or not available for booking.");
@@ -68,8 +68,7 @@ router.post(
     }
 
     const customerId = getUserId(req);
-    const customer = await db
-      .collection<UserDoc>("user")
+    const customer = await users
       .findOne(idFilter(customerId))
       .catch(() => null);
     const now = new Date();
@@ -107,9 +106,8 @@ router.post(
       createdAt: now,
       updatedAt: now,
     };
-    await db.collection<BookingDoc>("bookings").insertOne(doc);
-    await db
-      .collection<PackageDoc>("packages")
+    await bookings.insertOne(doc);
+    await packages
       .updateOne(idFilter(String(pkg._id)), { $inc: { totalBookings: 1 } });
     sendResponse(res, 201, "Booking request sent successfully", serialize(doc));
   })
@@ -119,7 +117,7 @@ router.post(
 router.get(
   "/my",
   verifyToken,
-  verifyRole("customer"),
+  verifyCustomer,
   asyncHandler(async (req, res) => {
     await listBookings(
       res,
@@ -134,7 +132,7 @@ router.get(
 router.get(
   "/manager/my",
   verifyToken,
-  verifyRole("manager"),
+  verifyManager,
   asyncHandler(async (req, res) => {
     await listBookings(
       res,
@@ -149,7 +147,7 @@ router.get(
 router.get(
   "/admin/all",
   verifyToken,
-  verifyRole("admin"),
+  verifyAdmin,
   asyncHandler(async (req, res) => {
     await listBookings(
       res,
@@ -161,8 +159,8 @@ router.get(
 );
 
 async function loadBookingForUser(req: Parameters<Parameters<typeof asyncHandler>[0]>[0]) {
-  const db = await getDb();
-  const booking = await db.collection<BookingDoc>("bookings").findOne(idFilter(String(req.params.id)));
+  const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
+  const booking = await bookings.findOne(idFilter(String(req.params.id)));
   if (!booking) throw new HttpError(404, "Booking not found");
   const role = getUserRole(req);
   const userId = getUserId(req);
@@ -173,14 +171,13 @@ async function loadBookingForUser(req: Parameters<Parameters<typeof asyncHandler
   if (!allowed) {
     throw new HttpError(403, "Forbidden. This booking does not belong to your account.");
   }
-  return { db, booking };
+  return { bookings, booking };
 }
 
 // GET /api/bookings/:id - owner customer, owning manager, or admin
 router.get(
   "/:id",
   verifyToken,
-  verifyRole("customer", "manager", "admin"),
   asyncHandler(async (req, res) => {
     const { booking } = await loadBookingForUser(req);
     sendResponse(res, 200, "Booking fetched successfully", serialize(booking));
@@ -193,7 +190,7 @@ router.get(
 router.patch(
   "/:id/status",
   verifyToken,
-  verifyRole("manager"),
+  verifyManager,
   asyncHandler(async (req, res) => {
     const nextStatus = cleanString((req.body ?? {}).status) as BookingStatus;
     const valid: BookingStatus[] = [
@@ -206,7 +203,7 @@ router.patch(
     if (!valid.includes(nextStatus)) {
       throw new HttpError(400, `status must be one of ${valid.join(", ")}`);
     }
-    const { db, booking } = await loadBookingForUser(req);
+    const { bookings, booking } = await loadBookingForUser(req);
     if (!canTransitionBooking(booking.status, nextStatus)) {
       throw new HttpError(
         409,
@@ -214,7 +211,7 @@ router.patch(
       );
     }
     const now = new Date();
-    const result = await db.collection<BookingDoc>("bookings").findOneAndUpdate(
+    const result = await bookings.findOneAndUpdate(
       idFilter(String(req.params.id)),
       {
         $set: { status: nextStatus, updatedAt: now },
@@ -230,9 +227,9 @@ router.patch(
 router.patch(
   "/:id/cancel",
   verifyToken,
-  verifyRole("customer"),
+  verifyCustomer,
   asyncHandler(async (req, res) => {
-    const { db, booking } = await loadBookingForUser(req);
+    const { bookings, booking } = await loadBookingForUser(req);
     if (booking.status !== "pending") {
       throw new HttpError(
         409,
@@ -240,7 +237,7 @@ router.patch(
       );
     }
     const now = new Date();
-    const result = await db.collection<BookingDoc>("bookings").findOneAndUpdate(
+    const result = await bookings.findOneAndUpdate(
       idFilter(String(req.params.id)),
       {
         $set: { status: "cancelled" as BookingStatus, updatedAt: now },

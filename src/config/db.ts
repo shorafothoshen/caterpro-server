@@ -1,48 +1,58 @@
 import { MongoClient, type Db } from "mongodb";
 import { HttpError } from "../middlewares/errorHandler.js";
+import type {
+  BookingDoc,
+  CategoryDoc,
+  ContactMessageDoc,
+  PackageDoc,
+  PaymentDoc,
+  ReviewDoc,
+  UserDoc,
+} from "../types/databaseCollectionsTypes.js";
 
 let client: MongoClient | null = null;
-let db: Db | null = null;
-let connecting: Promise<Db> | null = null;
+let database: Db | null = null;
 
-export async function connectToMongoDB(): Promise<Db> {
-  if (db) return db;
-  if (connecting) return connecting;
+export async function connectToMongoDB() {
+  if (database) return database;
 
-  const uri = process.env.MONGODB_URI;
+  const uri = process.env.MONGODB_URI || process.env.MONGODB_DATABASE_URI;
   if (!uri) {
-    throw new HttpError(
-      503,
-      "Database is not configured. Set MONGODB_URI in the server .env file."
-    );
+    throw new HttpError(503, "Database is not configured. Set MONGODB_URI in the server .env file.");
   }
 
-  connecting = (async () => {
-    client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000 });
-    await client.connect();
-    db = client.db(process.env.DB_NAME || "caterpro");
-    console.log(`MongoDB connected (database: ${db.databaseName})`);
-    return db;
-  })();
-
   try {
-    return await connecting;
-  } catch (error) {
-    connecting = null;
+    client = new MongoClient(uri);
+    await client.connect();
+    database = client.db(process.env.DB_NAME || "CaterPro");
+    console.log("You successfully connected to MongoDB!");
+    return database;
+  } catch (err) {
     client = null;
-    const detail = error instanceof Error ? error.message : "unknown error";
-    throw new HttpError(503, `Could not connect to MongoDB: ${detail}`);
+    const message = err instanceof Error ? err.message : "unknown error";
+    throw new HttpError(503, `Could not connect to MongoDB: ${message}`);
   }
 }
 
-/** Lazily connects on first use so /api/health works without a database. */
-export async function getDb(): Promise<Db> {
+// collections - use like: const { bookings, packages } = await getCollections();
+export async function getCollections() {
+  const db = await connectToMongoDB();
+  const users = db.collection<UserDoc>("user");
+  const categories = db.collection<CategoryDoc>("categories");
+  const packages = db.collection<PackageDoc>("packages");
+  const bookings = db.collection<BookingDoc>("bookings");
+  const payments = db.collection<PaymentDoc>("payments");
+  const reviews = db.collection<ReviewDoc>("reviews");
+  const contactMessages = db.collection<ContactMessageDoc>("contactMessages");
+  return { users, categories, packages, bookings, payments, reviews, contactMessages };
+}
+
+export async function getDb() {
   return connectToMongoDB();
 }
 
-export async function closeMongoDB(): Promise<void> {
+export async function closeMongoDB() {
   await client?.close();
   client = null;
-  db = null;
-  connecting = null;
+  database = null;
 }

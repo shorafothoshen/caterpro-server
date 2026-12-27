@@ -3,6 +3,7 @@ import adminRoutes from "../modules/admin/admin.route.js";
 import aiRoutes from "../modules/ai/ai.route.js";
 import bookingRoutes from "../modules/booking/booking.route.js";
 import categoryRoutes from "../modules/category/category.route.js";
+import contactRoutes from "../modules/contact/contact.route.js";
 import homeRoutes from "../modules/home/home.route.js";
 import packageRoutes from "../modules/package/package.route.js";
 import paymentRoutes from "../modules/payment/payment.route.js";
@@ -28,5 +29,6 @@ router.use("/users", userRoutes);
 router.use("/admin", adminRoutes);
 router.use("/home", homeRoutes);
 router.use("/ai", aiRoutes);
+router.use("/contact", contactRoutes);
 
 export default router;

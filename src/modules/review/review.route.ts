@@ -1,13 +1,14 @@
 import { Router } from "express";
 import { ObjectId } from "mongodb";
-import { getDb } from "../../config/db.js";
+import { getCollections } from "../../config/db.js";
 import { asyncHandler, HttpError } from "../../middlewares/errorHandler.js";
-import { verifyRole } from "../../middlewares/verifyRole.js";
+import { verifyCustomer } from "../../middlewares/verifyRole.js";
 import { getUserId, verifyToken } from "../../middlewares/verifyToken.js";
 import type { BookingDoc, PackageDoc, ReviewDoc } from "../../types/databaseCollectionsTypes.js";
 import { idFilter, sendResponse, serialize, serializeList } from "../../utils/respond.js";
 import { cleanString, paginationMeta, parsePagination } from "../../utils/validate.js";
 
+// reviews related apis
 const router = Router();
 
 // GET /api/reviews - public, newest first. Optional ?packageId= filter.
@@ -18,13 +19,13 @@ router.get(
     const filter: Record<string, unknown> = {};
     const packageId = cleanString(req.query.packageId);
     if (packageId) filter.packageId = packageId;
-    const db = await getDb();
-    const collection = db.collection<ReviewDoc>("reviews");
-    const [reviews, total] = await Promise.all([
+    const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
+    const collection = reviews;
+    const [result, total] = await Promise.all([
       collection.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).toArray(),
       collection.countDocuments(filter),
     ]);
-    sendResponse(res, 200, "Reviews fetched successfully", serializeList(reviews), paginationMeta(page, limit, total));
+    sendResponse(res, 200, "Reviews fetched successfully", serializeList(result), paginationMeta(page, limit, total));
   })
 );
 
@@ -33,7 +34,7 @@ router.get(
 router.post(
   "/",
   verifyToken,
-  verifyRole("customer"),
+  verifyCustomer,
   asyncHandler(async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const bookingId = cleanString(body.bookingId);
@@ -45,8 +46,8 @@ router.post(
     }
     if (!comment) throw new HttpError(400, "comment is required");
 
-    const db = await getDb();
-    const booking = await db.collection<BookingDoc>("bookings").findOne(idFilter(bookingId));
+    const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
+    const booking = await bookings.findOne(idFilter(bookingId));
     if (!booking) throw new HttpError(404, "Booking not found");
     if (booking.customerId !== getUserId(req)) {
       throw new HttpError(403, "Forbidden. This booking does not belong to your account.");
@@ -54,8 +55,7 @@ router.post(
     if (booking.status !== "completed" || booking.paymentStatus !== "paid") {
       throw new HttpError(400, "You can review a service after the event is completed and paid.");
     }
-    const existing = await db
-      .collection<ReviewDoc>("reviews")
+    const existing = await reviews
       .findOne({ bookingId: String(booking._id) });
     if (existing) throw new HttpError(409, "You have already reviewed this booking.");
 
@@ -71,18 +71,17 @@ router.post(
       createdAt: now,
       updatedAt: now,
     };
-    await db.collection<ReviewDoc>("reviews").insertOne(doc);
+    await reviews.insertOne(doc);
 
     // Refresh the package rating from all of its reviews.
-    const [stats] = await db
-      .collection<ReviewDoc>("reviews")
+    const [stats] = await reviews
       .aggregate([
         { $match: { packageId: booking.packageId } },
         { $group: { _id: "$packageId", average: { $avg: "$rating" }, total: { $sum: 1 } } },
       ])
       .toArray();
     if (stats) {
-      await db.collection<PackageDoc>("packages").updateOne(idFilter(booking.packageId), {
+      await packages.updateOne(idFilter(booking.packageId), {
         $set: {
           rating: Math.round(Number(stats.average) * 10) / 10,
           totalReviews: Number(stats.total),
