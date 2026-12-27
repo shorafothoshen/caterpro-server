@@ -26,7 +26,15 @@ export async function verifyToken(req: Request, res: Response, next: NextFunctio
   }
 
   try {
-    const { payload } = await jwtVerify(token, getJwks());
+    const clientUrl = (process.env.CLIENT_URL || "http://localhost:3000").replace(/\/$/, "");
+    const { payload } = await jwtVerify(token, getJwks(), {
+      issuer: clientUrl,
+      audience: "caterpro-api",
+    });
+    if (payload.isActive === false) {
+      res.status(403).send({ success: false, message: "Account is deactivated" });
+      return;
+    }
     req.user = {
       id: String(payload.sub || ""),
       email: typeof payload.email === "string" ? payload.email : "",
