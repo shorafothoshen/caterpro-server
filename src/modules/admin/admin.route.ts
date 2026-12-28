@@ -142,11 +142,23 @@ router.get(
     }
     const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
     const collection = users;
-    const [result, total] = await Promise.all([
+    const [result, total, customerCounts, managerCounts] = await Promise.all([
       collection.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).toArray(),
       collection.countDocuments(filter),
+      bookings.aggregate([{ $group: { _id: "$customerId", count: { $sum: 1 } } }]).toArray(),
+      bookings.aggregate([{ $group: { _id: "$managerId", count: { $sum: 1 } } }]).toArray(),
     ]);
-    sendResponse(res, 200, "Users fetched successfully", serializeList(result), paginationMeta(page, limit, total));
+    const byCustomer = new Map(customerCounts.map((row) => [String(row._id), Number(row.count)]));
+    const byManager = new Map(managerCounts.map((row) => [String(row._id), Number(row.count)]));
+    const withBookings = serializeList(result).map((user) => ({
+      ...user,
+      location: user.address ?? "",
+      totalBookings:
+        user.role === "manager"
+          ? byManager.get(String(user.id)) ?? 0
+          : byCustomer.get(String(user.id)) ?? 0,
+    }));
+    sendResponse(res, 200, "Users fetched successfully", withBookings, paginationMeta(page, limit, total));
   })
 );
 

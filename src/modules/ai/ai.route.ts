@@ -10,12 +10,6 @@ const router = Router();
 
 const bdt = (amount: number) => `BDT ${amount.toLocaleString("en-IN")}`;
 
-// POST /api/ai/chat - CaterPro Assistant (mandatory AI feature).
-// Real packages are always loaded from the database first, so prices
-// are never invented. If GEMINI_API_KEY is set, Gemini writes the
-// reply using only that package data. Without a key, or if the Gemini
-// call fails, a rule-based reply is built from the same database rows.
-// Response shape matches the client: { reply, packages, guests }.
 router.post(
   "/chat",
   asyncHandler(async (req, res) => {

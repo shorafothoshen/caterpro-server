@@ -16,7 +16,13 @@ router.get("/health", (_req, res) => {
   res.status(200).json({
     success: true,
     message: "CaterPro server is running",
-    data: { status: "ok", timestamp: new Date().toISOString() },
+    data: {
+      status: "ok",
+      timestamp: new Date().toISOString(),
+      // Boolean only, never the value: payment verification needs
+      // STRIPE_SECRET_KEY in the server .env (same account as client).
+      stripeConfigured: Boolean((process.env.STRIPE_SECRET_KEY ?? "").trim()),
+    },
   });
 });
 

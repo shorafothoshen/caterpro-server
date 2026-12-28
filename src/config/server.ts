@@ -16,6 +16,11 @@ if (!process.env.VERCEL) {
   });
 
   app.listen(port, () => {
+    if (!(process.env.STRIPE_SECRET_KEY ?? "").trim()) {
+      console.warn(
+        "STRIPE_SECRET_KEY is missing in caterpro-server/.env - Stripe payment verification will fail until it is added and the server is restarted."
+      );
+    }
     console.log(`CaterPro server listening on http://localhost:${port}`);
     console.log(`Health check: http://localhost:${port}/api/health`);
   });
