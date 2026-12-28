@@ -13,7 +13,7 @@ router.get(
   "/stats",
   asyncHandler(async (_req, res) => {
     const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();
-    const [packageStats, totalBookings, totalCustomers, totalManagers, totalCategories] =
+    const [packageStats, reviewStats, totalBookings, totalCustomers, totalManagers, totalCategories] =
       await Promise.all([
         packages
           .aggregate([
@@ -22,6 +22,17 @@ router.get(
               $group: {
                 _id: null,
                 totalPackages: { $sum: 1 },
+              },
+            },
+          ])
+          .toArray(),
+        // Average only real customer reviews - unrated packages must not
+        // drag the platform rating down as 0.0.
+        reviews
+          .aggregate([
+            {
+              $group: {
+                _id: null,
                 averageRating: { $avg: "$rating" },
               },
             },
@@ -35,7 +46,7 @@ router.get(
 
     sendResponse(res, 200, "Home statistics fetched successfully", {
       totalPackages: Number(packageStats[0]?.totalPackages || 0),
-      averageRating: Math.round(Number(packageStats[0]?.averageRating || 0) * 10) / 10,
+      averageRating: Math.round(Number(reviewStats[0]?.averageRating || 0) * 10) / 10,
       completedEvents: totalBookings,
       totalCustomers,
       totalManagers,
