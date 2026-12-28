@@ -1,252 +1,258 @@
-# CaterPro - Server
+# CaterPro Server - Catering Service Management API
 
-Express and TypeScript API for CaterPro, a catering service management
-platform with Admin, Catering Manager and Customer roles. Packages have
-a fixed price per person with menu items inside each package. Bookings
-move Pending, Confirmed, Preparation, In Progress, Completed, and the
-customer pays the full amount by Stripe only after completion, verified
-on this server.
+![Express](https://img.shields.io/badge/Express-5-black)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6)
+![MongoDB](https://img.shields.io/badge/MongoDB-native_driver-47a248)
+![Stripe](https://img.shields.io/badge/Stripe-verification-635bff)
+![Gemini](https://img.shields.io/badge/Google_Gemini-AI_assistant-4285f4)
 
-This version (2026-12-27) is written in a simple HireLoop-style structure: plain Express, collections as consts (`users`, `packages`, `bookings`, `payments`), comments like `// bookings related apis`, Stripe SDK for payment verification, no helmet or rate-limit. Earlier v3 fixes three audit gaps: (1) payment saving
-now verifies the Checkout Session with Stripe itself - set
-`STRIPE_SECRET_KEY` (same Stripe account as the client) in `.env`, or
-`POST /api/payments` fails closed with 503 and saves nothing; a
-made-up session id, an unpaid session, a wrong amount/currency, or a
-session for another booking is rejected. (2) The seed no longer
-resets `managerId`, `rating`, `totalBookings` or `totalReviews` on
-re-run, and `SEED_MANAGER_ID` assigns seeded packages to a real
-manager. (3) `GET /api/packages` accepts several comma-separated
-categories plus a `featured` sort, used by the client v6 public
-packages page backend search/filter/sort/pagination.
+The backend API for CaterPro, a catering service management platform where
+customers book fixed price-per-person catering packages, catering managers run
+the events through a status workflow, and payment is taken online only after
+the event is completed. This server owns all business data and every business
+rule: booking totals, duplicate order prevention, role authorization, payment
+verification, analytics and the AI assistant. The Next.js client is a separate
+repository and contains no business data of its own.
 
-Server v2 (2026-12-24, `caterpro-server-v2.zip`) adds one module on top
-of v1: contact messages (`POST /api/contact` public, admin
-`GET /api/contact` and `PATCH /api/contact/:id`), used by the client v5
-contact form and footer newsletter. No other endpoint changed, so v1
-clients keep working; client v5 needs v2 only for the contact form.
+## Responsibilities
 
-The code follows the MentorLagbe server pattern: Express 5, TypeScript
-ESM, native MongoDB driver, one file per module
-(`src/modules/<name>/<name>.route.ts`), central router under `/api`,
-`verifyToken` plus named role middleware (`verifyCustomer`, `verifyManager`, `verifyAdmin`) - role comes from the JWT token, `HttpError` plus
-`asyncHandler`, and manual validation helpers. BetterAuth runs in the
-client app, so this server only verifies the JWTs it issues through
-the client JWKS endpoint.
+- Serve categories, packages, home page data and testimonials to the public
+  site, with backend search, filter, sort and pagination for packages.
+- Run the booking lifecycle: Pending, Confirmed, Preparation, In Progress,
+  Completed, plus cancellation and rejection paths.
+- Calculate every booking total on the server as
+  fixed price per person x guest count. Client-sent amounts are never trusted.
+- Prevent duplicate active orders: the same customer cannot book the same
+  package again while an earlier booking is still active.
+- Verify Stripe payments directly with Stripe before a booking can become
+  Paid, and store a transaction record for every successful payment.
+- Authorize every private route by role using the BetterAuth JWT issued by
+  the client, verified here through JWKS.
+- Provide admin and manager analytics with MongoDB aggregation pipelines.
+- Answer CaterPro Assistant questions with Google Gemini, grounded in the
+  real packages stored in the database.
 
-## Tech
+## Tech Stack
 
-- Node.js, Express 5, TypeScript (ESM, NodeNext)
-- MongoDB native driver (no Mongoose, no Prisma)
-- jose for JWKS JWT verification
-- helmet, cors, express-rate-limit
-- Stripe payment verification on save (checkout runs in the client)
-- Gemini API for the CaterPro Assistant, with a rule-based fallback
-
-## Setup
-
-```bash
-npm install
-cp .env.example .env
-```
-
-Fill in `.env`:
-
-| Variable | Value |
+| Area | Technology |
 | --- | --- |
-| `PORT` | `5000` |
-| `MONGODB_URI` | Your MongoDB Atlas connection string |
-| `DB_NAME` | `CaterPro` |
-| `CLIENT_URL` | `http://localhost:3000` locally, your live client URL in production |
-| `GEMINI_API_KEY` | Optional. Without it the assistant answers from database results |
-| `GEMINI_MODEL` | `gemini-2.0-flash` |
-| `STRIPE_SECRET_KEY` | Required for payment saving. Same Stripe account secret key as the client. Missing = `POST /api/payments` returns 503 and saves nothing |
-| `SEED_MANAGER_ID` | Optional, seed only. Real manager user id to assign seeded packages to |
+| Runtime | Node.js 20+, TypeScript, native ES modules |
+| Framework | Express 5 |
+| Database | MongoDB native driver, database name `CaterPro` |
+| Authentication | BetterAuth JWT from the client, verified with `jose` through JWKS |
+| Payments | Stripe SDK - server-side Checkout session verification |
+| AI | Google Gemini through `@google/genai` |
+| Config | `dotenv`, CORS restricted to the client origin |
 
-Seed the database (5 categories, 18 packages, indexes). The seed is
-idempotent, so running it again is safe: existing packages keep their
-`managerId`, `rating`, `totalBookings` and `totalReviews` (the seed
-values for those fields are only used on first insert). To give the
-seeded packages to a real manager: register that account in the
-client, promote its role to `manager` (admin dashboard or Atlas
-`user` collection), copy the user id, set `SEED_MANAGER_ID=<id>` in
-this `.env`, then run the seed. An explicitly set `SEED_MANAGER_ID`
-is applied on every seed run, so it also fixes packages seeded
-earlier with the placeholder:
+## Architecture
 
-```bash
-npm run seed
+The server is modular: one folder per business area under `src/modules`, each
+with a single route file holding its handlers, following a plain Express style
+with collections as constants and a short comment above each route group.
+
+```text
+caterpro-server/
+|-- scripts/
+|   `-- seed.ts               Seed categories and packages
+|-- src/
+|   |-- app.ts                Express app and middleware setup
+|   |-- config/               Server startup and database connection
+|   |-- middlewares/          verifyToken (JWKS) and named role middlewares:
+|   |                         verifyCustomer, verifyManager, verifyAdmin
+|   |-- modules/
+|   |   |-- admin/            Platform stats, users, bookings, transactions
+|   |   |-- ai/               CaterPro Assistant chat (Gemini)
+|   |   |-- booking/          Booking lifecycle and duplicate prevention
+|   |   |-- category/         Category CRUD
+|   |   |-- contact/          Contact messages
+|   |   |-- home/             Home stats, featured packages, testimonials
+|   |   |-- package/          Packages with embedded menu items
+|   |   |-- payment/          Payment verification and history
+|   |   |-- review/           Customer reviews
+|   |   `-- user/             Current user profile
+|   |-- routes/
+|   |   `-- index.ts          Central router mounted under /api
+|   |-- types/                Shared TypeScript types
+|   `-- utils/                Validation, pagination and response helpers
+|-- package.json
+|-- tsconfig.json
+`-- tsconfig.build.json
 ```
 
-Run the server:
+Every response uses one envelope so the client can rely on a single shape:
+
+```json
+{ "success": true, "message": "Packages fetched", "data": [] }
+```
+
+## Data Model
+
+| Collection | Contents |
+| --- | --- |
+| `user`, `session`, `account`, `verification`, `jwks` | BetterAuth authentication data, including the user role |
+| `categories` | Catering categories with image and description |
+| `packages` | Fixed price-per-person packages with menu items embedded inside each package |
+| `bookings` | Booking requests with status workflow, guest count and backend-calculated total |
+| `payments` | Verified transaction records with unique transaction IDs |
+| `reviews` | Star ratings and reviews from completed, paid bookings |
+| `contactMessages` | Messages submitted from the contact page |
+
+Menu items live inside the package document - there is no separate menu
+collection or menu page, matching the fixed-package model.
+
+## API Routes
+
+Base URL: `http://localhost:5000/api` in development.
+
+### Public
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/health` | Server status check |
+| GET | `/home/stats` | Platform statistics for the home page |
+| GET | `/home/featured-packages` | Featured packages |
+| GET | `/home/testimonials` | Reviews from verified bookings |
+| GET | `/categories` | All categories with package counts |
+| GET | `/packages` | Packages with search, category, price and guest filters, sorting and pagination |
+| GET | `/packages/:id` | Package details with full menu |
+| GET | `/reviews` | Customer reviews |
+| POST | `/contact` | Submit a contact message |
+| POST | `/ai/chat` | CaterPro Assistant question |
+
+### Customer
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/bookings` | Create a booking request |
+| GET | `/bookings/my` | My bookings |
+| GET | `/bookings/:id` | Booking details |
+| PATCH | `/bookings/:id/cancel` | Cancel a pending booking |
+| POST | `/payments` | Verify a Stripe session and record the payment |
+| GET | `/payments/history/:userId` | My payment history |
+| POST | `/reviews` | Review a completed, paid booking |
+| GET | `/users/me` | My profile |
+| PATCH | `/users/me` | Update my profile |
+
+### Catering Manager
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/packages/manager/my` | My packages |
+| POST | `/packages` | Create a package with menu items |
+| PATCH | `/packages/:id` | Update my package |
+| DELETE | `/packages/:id` | Delete my package |
+| GET | `/bookings/manager/my` | Booking requests for my packages |
+| PATCH | `/bookings/:id/status` | Accept, reject and advance booking status |
+| GET | `/payments/manager/my` | My payments and revenue |
+
+### Admin
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/admin/stats` | Platform overview and analytics |
+| GET | `/admin/users` | Managers and customers with booking counts |
+| PATCH | `/admin/users/:id` | Authorize manager, activate or deactivate, change role |
+| GET | `/admin/bookings` | All bookings with filters |
+| GET | `/admin/transactions` | All transactions and platform revenue |
+| POST | `/categories` | Create a category |
+| PATCH | `/categories/:id` | Update a category |
+| DELETE | `/categories/:id` | Delete a category |
+| PATCH | `/packages/:id/visibility` | Show or hide a package |
+| GET | `/payments` | All payments |
+| GET | `/contact` | Contact messages |
+| PATCH | `/contact/:id` | Update a contact message |
+
+## Booking and Payment Rules
+
+- Booking status moves in order: Pending, Confirmed, Preparation,
+  In Progress, Completed. Steps cannot be skipped, and only the catering
+  manager changes the status.
+- The platform minimum is 20 guests; a package with a higher minimum keeps
+  its own minimum. Package validation also requires a minimum of at least 20.
+- One active booking per customer per package. A second order for the same
+  package while the first is active is rejected with HTTP 409 and an
+  "already ordered" message.
+- Payment is accepted only for Completed bookings, as one full payment.
+  Duplicate payment for an already paid booking is rejected.
+- Before saving anything, the server retrieves the Stripe Checkout session
+  with its own secret key and checks that the session is paid, the amount
+  equals the booking total, the currency is BDT and the session metadata
+  points at this booking. Only then is the transaction stored and the booking
+  marked Paid. Managers and admins have no manual Paid action.
+- If the Stripe secret key is missing on the server, payment verification
+  fails closed with a clear configuration error instead of trusting the
+  client.
+
+## Authentication and Authorization
+
+Authentication itself lives in the client through BetterAuth. On sign-in the
+client receives a JWT whose payload carries the user role, with audience
+`caterpro-api`. This server verifies the token signature through the client's
+JWKS endpoint and reads the role from the verified token. Named middlewares -
+`verifyCustomer`, `verifyManager`, `verifyAdmin` - guard each route group, so
+a customer token cannot reach manager or admin endpoints. Registration always
+creates a Customer; manager and admin roles are granted by the admin, and
+deactivated accounts are refused.
+
+## AI Assistant
+
+`POST /api/ai/chat` loads the real packages from MongoDB and asks Google
+Gemini to recommend from that data only, so answers use real package names,
+real per-person prices and correct totals for the requested guest count. If
+the Gemini key is not configured or the call fails, the endpoint falls back to
+a rule-based reply built from the same package data instead of erroring.
+
+## Environment Variables
+
+Create a `.env` file in the project root. Only the variable names are listed
+here - never commit real values.
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `MONGODB_URI` | Yes | MongoDB connection string (the code also accepts `MONGODB_DATABASE_URI`) |
+| `STRIPE_SECRET_KEY` | Yes | Stripe secret key for payment verification. Must be the same account key as the client |
+| `GEMINI_API_KEY` | Yes | Google Gemini key for the CaterPro Assistant |
+| `DB_NAME` | No | Database name, defaults to `CaterPro`. Must match the client exactly, including letter case |
+| `CLIENT_URL` | No | Client origin for CORS and JWKS token verification, defaults to `http://localhost:3000` |
+| `PORT` | No | Server port, defaults to `5000` |
+| `GEMINI_MODEL` | No | Gemini model name, has a built-in default |
+| `SEED_MANAGER_ID` | Seed only | Manager user ID that seeded packages belong to |
+
+## Getting Started
 
 ```bash
+git clone <server-repository-url>
+cd caterpro-server
+npm install
 npm run dev
 ```
 
-Health check: `GET http://localhost:5000/api/health`
+The API runs at `http://localhost:5000/api`. Check `GET /api/health` to
+confirm the server is up.
 
-Other scripts: `npm run build`, `npm start`, `npm run typecheck`,
-`npm test`.
+Other scripts:
 
-## Run order with the client
-
-1. Fill this `.env`, including `STRIPE_SECRET_KEY` (same Stripe
-   account as the client). Start this server on port 5000. For seeded
-   packages owned by a real manager, create and promote that manager
-   account first, set `SEED_MANAGER_ID`, then run the seed.
-2. In the client (caterpro-client v6), set
-   `NEXT_PUBLIC_API_URL=http://localhost:5000/api`,
-   `NEXT_PUBLIC_DEMO_MODE=false`, plus its own `MONGODB_URI`,
-   `BETTER_AUTH_SECRET` and Stripe keys. The client and this server
-   must use the same MongoDB database, because BetterAuth user
-   documents live there.
-3. Start the client on port 3000. `CLIENT_URL` here must match the
-   client origin, because JWTs are verified against
-   `CLIENT_URL/api/auth/jwks` and CORS only allows that origin.
-4. Register a customer in the client, book a package, then make one
-   account a manager from the admin dashboard (or set `role` to
-   `manager` on the user document in Atlas) to accept and advance the
-   booking. Pay from the customer dashboard after Completed with the
-   Stripe test card `4242 4242 4242 4242`.
-
-Seeded packages use the placeholder `managerId` value `seed-manager`
-only when `SEED_MANAGER_ID` is not set and they are first inserted. A
-real manager will not see bookings for placeholder-owned packages, so
-set `SEED_MANAGER_ID` as above, or create a package as the manager
-for a full manager test.
-
-## Response shape
-
-Every response uses one envelope:
-
-```json
-{ "success": true, "message": "Packages fetched successfully", "data": [], "meta": { "page": 1, "limit": 10, "total": 18, "totalPages": 2 } }
+```bash
+npm run build       # compile TypeScript to dist/
+npm run start       # run the compiled server
+npm run typecheck   # TypeScript check
+npm run seed        # seed categories and packages (needs SEED_MANAGER_ID)
+npm test            # logic tests
 ```
 
-Errors return `{ "success": false, "message": "..." }` with a proper
-HTTP status code.
+## Deployment Notes
 
-## Endpoints
+- Deploy this server before the client, then set `CLIENT_URL` to the live
+  client URL and redeploy. Without the correct `CLIENT_URL`, CORS and JWKS
+  token verification fail and authenticated API calls return 401 even though
+  sign-in works.
+- Set `MONGODB_URI`, `STRIPE_SECRET_KEY` and `GEMINI_API_KEY` on the hosting
+  platform. The Stripe key must belong to the same Stripe account as the
+  client's key, or payment verification will reject every session.
+- After changing any environment variable, restart the server so the new
+  values are loaded.
+- Keep the database name exactly `CaterPro` on both sides.
 
-Base path: `/api`
+## Author
 
-| Method | Path | Access | Purpose |
-| --- | --- | --- | --- |
-| GET | `/health` | Public | Server health |
-| GET | `/categories` | Public | Categories with aggregation packageCount |
-| POST | `/categories` | Admin | Create category |
-| PATCH | `/categories/:id` | Admin | Update category |
-| DELETE | `/categories/:id` | Admin | Delete empty category |
-| GET | `/packages` | Public | Search, category, price range, guests filter, sort, pagination |
-| GET | `/packages/:id` | Public | Package details with embedded menu |
-| GET | `/packages/manager/my` | Manager, Admin | Own packages including hidden |
-| POST | `/packages` | Manager | Create package, managerId from token |
-| PATCH | `/packages/:id` | Owner manager, Admin | Update package |
-| PATCH | `/packages/:id/visibility` | Admin | Toggle visible, featured, available |
-| DELETE | `/packages/:id` | Owner manager, Admin | Delete package |
-| POST | `/bookings` | Customer | Create booking, total calculated on server |
-| GET | `/bookings/my` | Customer | My bookings |
-| GET | `/bookings/manager/my` | Manager | Bookings for my packages |
-| GET | `/bookings/admin/all` | Admin | All bookings, paginated |
-| GET | `/bookings/:id` | Owner, manager, admin | Booking details |
-| PATCH | `/bookings/:id/status` | Owning manager | Strict status flow, reject from pending |
-| PATCH | `/bookings/:id/cancel` | Customer | Cancel a pending booking |
-| POST | `/payments` | Customer | Save verified Stripe transaction |
-| GET | `/payments/history/:userId` | Self, Admin | Customer payment history |
-| GET | `/payments/manager/my` | Manager | Manager payments and revenue list |
-| GET | `/payments` | Admin | All transactions |
-| GET | `/payments/:id` | Owner, manager, admin | One transaction |
-| POST | `/reviews` | Customer | Review after completed and paid booking |
-| GET | `/reviews` | Public | Reviews, optional packageId filter |
-| GET | `/users/me` | Logged in | My profile |
-| PATCH | `/users/me` | Logged in | Update profile, never role |
-| GET | `/admin/stats` | Admin | Aggregation analytics |
-| GET | `/admin/users` | Admin | Users, optional role and search |
-| PATCH | `/admin/users/:id` | Admin | Role change, activate or deactivate |
-| GET | `/admin/bookings` | Admin | All bookings |
-| GET | `/admin/transactions` | Admin | All transactions |
-| GET | `/home/stats` | Public | Platform numbers |
-| GET | `/home/featured-packages` | Public | Featured packages |
-| GET | `/home/testimonials` | Public | Top rated reviews |
-| POST | `/ai/chat` | Public | CaterPro Assistant recommendations |
-| POST | `/contact` | Public | Save a contact or newsletter message |
-| GET | `/contact` | Admin | Contact messages, optional status filter |
-| PATCH | `/contact/:id` | Admin | Mark message new, read or replied |
-
-## Payment flow
-
-1. Customer clicks Pay Now on a Completed booking in the client.
-2. The client creates a Stripe Checkout session with the amount taken
-   from this server's booking total, never from the browser.
-3. After Stripe confirms payment, the client posts
-   `{ bookingId, stripeSessionId, amount, currency, status, method, managerId }`
-   to `POST /api/payments` with the customer JWT.
-4. This server re-verifies: booking belongs to the customer, status is
-   Completed, amount equals the booking total in the database,
-   currency is BDT, and no successful payment exists yet. A duplicate
-   returns 409 and the client treats it as already paid. It then
-   retrieves the Checkout Session from Stripe with
-   `STRIPE_SECRET_KEY` and requires `payment_status` paid, currency
-   `bdt`, `amount_total` equal to the booking total in poisha
-   (BDT x 100), and a matching `metadata.bookingId` when present.
-   Missing key = 503, nothing saved. Unknown session = 400.
-5. The transaction is saved and the booking is marked paid. Managers
-   can never mark a booking paid by hand.
-
-## Contact messages (v2)
-
-`POST /api/contact` accepts `{ name, email, subject, message }` from
-anyone (contact page and footer newsletter, subject `Newsletter`).
-Validation: name required (max 100 chars), valid email, subject max 120
-chars, message 5 to 2000 chars. Messages are saved in the
-`contactMessages` collection with status `new`. The admin lists them
-with `GET /api/contact?status=new` and updates status with
-`PATCH /api/contact/:id` (`new`, `read` or `replied`). There is no
-admin inbox page in the client yet, so read them through the API or
-directly in Atlas for now.
-
-## Booking rules
-
-- Total is always `pricePerPerson x guestCount`, calculated here.
-- Guest count must meet the package minimum, event date must be today
-  or later, and the package must be visible and available.
-- Status moves one step at a time. Reject only from Pending. Cancel
-  only while Pending, by the customer.
-- A package snapshot is stored on the booking, so later package edits
-  never change booking history.
-- Payment fields cannot be set through booking endpoints.
-
-## Suggested server commits (12 or more)
-
-1. `chore: set up express typescript esm server base`
-2. `feat: add mongodb connection and health route`
-3. `feat: add jwt verify token and role middleware`
-4. `feat: add category api with aggregation package count`
-5. `feat: add package api with search filter sort pagination`
-6. `feat: add manager package create update delete with ownership`
-7. `feat: add booking create with server side total calculation`
-8. `feat: add booking status flow and cancel rules`
-9. `feat: add stripe payment save with backend verification`
-10. `feat: add payment history manager and admin transaction lists`
-11. `feat: add admin analytics with aggregation pipelines`
-12. `feat: add review api after completed paid booking`
-13. `feat: add caterpro assistant ai chat endpoint`
-14. `feat: add seed data and database indexes`
-15. `docs: add server readme with endpoint table`
-16. `feat: add contact message api with admin inbox`
-17. `test: add contact payload validation tests`
-18. `docs: document contact endpoints and client v5 pairing`
-19. `fix: verify stripe checkout session on the server before saving payment`
-20. `fix: seed preserves manager ownership and counters, add SEED_MANAGER_ID`
-21. `feat: multi category filter and featured sort for packages`
-22. `test: stripe session verification checks`
-
-## Deployment notes
-
-- Deploy the server before the client, then set `CLIENT_URL` to the
-  live client origin and redeploy. `vercel.json` is included and the
-  app is exported for serverless use.
-- Set every `.env` value in the hosting dashboard. Never commit `.env`.
-- Refreshing a client route and private dashboard routes must keep
-  working, so the client auth and this server CORS origin must match
-  the live domains exactly.
+**SHORAFOT HOSHEN** - CaterPro, Assignment 10 (Category 0015).

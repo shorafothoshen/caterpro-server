@@ -60,14 +60,26 @@ router.post(
       throw new HttpError(404, "Package not found or not available for booking.");
     }
     const guestCount = Number(body.guestCount);
-    if (guestCount < pkg.minGuests) {
+    const minGuests = Math.max(20, pkg.minGuests);
+    if (guestCount < minGuests) {
       throw new HttpError(
         400,
-        `This package needs at least ${pkg.minGuests} guests. You selected ${guestCount}.`
+        `This package needs at least ${minGuests} guests. You selected ${guestCount}.`
       );
     }
 
     const customerId = getUserId(req);
+    const activeBooking = await bookings.findOne({
+      customerId,
+      packageId: String(pkg._id),
+      status: { $in: ["pending", "confirmed", "preparation", "in-progress"] },
+    });
+    if (activeBooking) {
+      throw new HttpError(
+        409,
+        "You already have an active booking for this package. Please wait until it is completed or cancelled before ordering it again."
+      );
+    }
     const customer = await users
       .findOne(idFilter(customerId))
       .catch(() => null);

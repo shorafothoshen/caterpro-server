@@ -88,8 +88,8 @@ export function validatePackagePayload(body: Record<string, unknown>, partial = 
     }
   }
   if (!partial || body.minGuests !== undefined) {
-    if (!isPositiveNumber(body.minGuests) || !Number.isInteger(body.minGuests)) {
-      errors.push("minGuests must be a positive whole number");
+    if (!isPositiveNumber(body.minGuests) || !Number.isInteger(body.minGuests) || body.minGuests < 20) {
+      errors.push("minGuests must be a whole number of at least 20");
     }
   }
   if (body.images !== undefined && !isStringArray(body.images)) {
