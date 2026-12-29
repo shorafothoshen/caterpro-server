@@ -1,8 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 
-// BetterAuth runs in the client app. The client sends a JWT token,
-// this server only verifies that token and reads the role from it.
 let jwks: ReturnType<typeof createRemoteJWKSet> | null = null;
 
 function getJwks() {
@@ -28,7 +26,7 @@ export async function verifyToken(req: Request, res: Response, next: NextFunctio
   try {
     const clientUrl = (process.env.CLIENT_URL || "http://localhost:3000").replace(/\/$/, "");
     const { payload } = await jwtVerify(token, getJwks(), {
-      issuer: clientUrl,
+      issuer: Array.from(new Set([clientUrl, "http://localhost:3000"])),
       audience: "caterpro-api",
     });
     if (payload.isActive === false) {

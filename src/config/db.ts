@@ -22,10 +22,14 @@ export async function connectToMongoDB() {
   }
 
   try {
-    client = new MongoClient(uri);
+    client = new MongoClient(uri, { maxPoolSize: 10, serverSelectionTimeoutMS: 5000 });
     await client.connect();
     database = client.db(process.env.DB_NAME || "CaterPro");
     console.log("You successfully connected to MongoDB!");
+    // Indexes make search/filter/booking queries fast. Created once
+    // on connect (idempotent) because live data was added by hand,
+    // not through the seed script that used to create them.
+    void ensureIndexes(database).catch(() => {});
     return database;
   } catch (err) {
     client = null;
@@ -55,4 +59,22 @@ export async function closeMongoDB() {
   await client?.close();
   client = null;
   database = null;
+}
+
+async function ensureIndexes(db: Db) {
+  await Promise.all([
+    db.collection("packages").createIndex({ isVisible: 1, isAvailable: 1, category: 1, pricePerPerson: 1 }),
+    db.collection("packages").createIndex({ managerId: 1, createdAt: -1 }),
+    db.collection("packages").createIndex({ name: "text", description: "text" }),
+    db.collection("categories").createIndex({ name: 1 }),
+    db.collection("bookings").createIndex({ customerId: 1, createdAt: -1 }),
+    db.collection("bookings").createIndex({ managerId: 1, status: 1, createdAt: -1 }),
+    db.collection("bookings").createIndex({ status: 1, paymentStatus: 1 }),
+    db.collection("payments").createIndex({ customerId: 1, createdAt: -1 }),
+    db.collection("payments").createIndex({ managerId: 1, createdAt: -1 }),
+    db.collection("reviews").createIndex({ rating: -1, createdAt: -1 }),
+    db.collection("reviews").createIndex({ packageId: 1, createdAt: -1 }),
+    db.collection("user").createIndex({ role: 1 }),
+    db.collection("contactMessages").createIndex({ createdAt: -1 }),
+  ]);
 }
