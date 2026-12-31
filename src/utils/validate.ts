@@ -225,7 +225,8 @@ export interface StripeSessionCheckInput {
  * (v3). The client-sent amount/currency are never trusted on their own:
  * the session must be paid, in BDT, for exactly the booking total
  * (Stripe stores amount_total in poisha, BDT x 100), and its metadata
- * bookingId must match when present (the client checkout route sets it).
+ * bookingId must match exactly (the client checkout route sets it),
+ * so a paid session can never be replayed against another booking.
  */
 export function checkStripeSession(input: StripeSessionCheckInput): PaymentCheckResult {
   const session = (input.session ?? {}) as Record<string, unknown>;
@@ -245,7 +246,7 @@ export function checkStripeSession(input: StripeSessionCheckInput): PaymentCheck
   }
   const metadata = (session.metadata ?? {}) as Record<string, unknown>;
   const metadataBookingId = cleanString(metadata.bookingId);
-  if (metadataBookingId && metadataBookingId !== input.bookingId) {
+  if (metadataBookingId !== input.bookingId) {
     return {
       ok: false,
       statusCode: 400,

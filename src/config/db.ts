@@ -72,6 +72,16 @@ async function ensureIndexes(db: Db) {
     db.collection("bookings").createIndex({ status: 1, paymentStatus: 1 }),
     db.collection("payments").createIndex({ customerId: 1, createdAt: -1 }),
     db.collection("payments").createIndex({ managerId: 1, createdAt: -1 }),
+    // Unique transaction guards must exist on the live (hand-added)
+    // data too, not only when the seed script ran: one Stripe session
+    // can never be saved twice, and one booking can never collect two
+    // paid payments, even under concurrent verify calls.
+    db.collection("payments").createIndex({ stripeSessionId: 1 }, { unique: true, sparse: true }),
+    db.collection("payments").createIndex(
+      { bookingId: 1 },
+      { unique: true, partialFilterExpression: { status: "paid" } }
+    ),
+    db.collection("reviews").createIndex({ bookingId: 1 }, { unique: true, sparse: true }),
     db.collection("reviews").createIndex({ rating: -1, createdAt: -1 }),
     db.collection("reviews").createIndex({ packageId: 1, createdAt: -1 }),
     db.collection("user").createIndex({ role: 1 }),

@@ -61,8 +61,9 @@ router.get(
               payments: { $sum: 1 },
             },
           },
-          { $sort: { "_id.year": 1, "_id.month": 1 } },
+          { $sort: { "_id.year": -1, "_id.month": -1 } },
           { $limit: 12 },
+          { $sort: { "_id.year": 1, "_id.month": 1 } },
         ])
         .toArray(),
       bookings
@@ -135,9 +136,10 @@ router.get(
     if (role) filter.role = role;
     const search = cleanString(req.query.search);
     if (search) {
+      const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       filter.$or = [
-        { name: { $regex: search, $options: "i" } },
-        { email: { $regex: search, $options: "i" } },
+        { name: { $regex: escaped, $options: "i" } },
+        { email: { $regex: escaped, $options: "i" } },
       ];
     }
     const { users, categories, packages, bookings, payments, reviews, contactMessages } = await getCollections();

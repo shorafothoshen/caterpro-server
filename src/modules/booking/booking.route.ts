@@ -224,13 +224,14 @@ router.patch(
     }
     const now = new Date();
     const result = await bookings.findOneAndUpdate(
-      idFilter(String(req.params.id)),
+      { ...idFilter(String(req.params.id)), status: booking.status },
       {
         $set: { status: nextStatus, updatedAt: now },
         $push: { statusHistory: { status: nextStatus, at: now, by: getUserId(req) } },
       },
       { returnDocument: "after" }
     );
+    if (!result) throw new HttpError(409, "Booking status changed in the meantime. Please refresh.");
     sendResponse(res, 200, `Booking status updated to ${nextStatus}`, serialize(result));
   })
 );
@@ -250,7 +251,7 @@ router.patch(
     }
     const now = new Date();
     const result = await bookings.findOneAndUpdate(
-      idFilter(String(req.params.id)),
+      { ...idFilter(String(req.params.id)), status: "pending" as BookingStatus },
       {
         $set: { status: "cancelled" as BookingStatus, updatedAt: now },
         $push: {
@@ -259,6 +260,7 @@ router.patch(
       },
       { returnDocument: "after" }
     );
+    if (!result) throw new HttpError(409, "Only a pending booking request can be cancelled. Please refresh.");
     sendResponse(res, 200, "Booking cancelled successfully", serialize(result));
   })
 );
