@@ -12,9 +12,21 @@ import type {
 
 let client: MongoClient | null = null;
 let database: Db | null = null;
+let connecting: Promise<Db> | null = null;
 
 export async function connectToMongoDB() {
   if (database) return database;
+  // Cold start: the home page fires several API calls at once.
+  // Share one in-flight connection instead of each request opening
+  // its own MongoClient and waiting on Atlas separately.
+  if (connecting) return connecting;
+  connecting = connectOnce().finally(() => {
+    connecting = null;
+  });
+  return connecting;
+}
+
+async function connectOnce() {
 
   const uri = process.env.MONGODB_URI || process.env.MONGODB_DATABASE_URI;
   if (!uri) {
@@ -22,7 +34,16 @@ export async function connectToMongoDB() {
   }
 
   try {
-    client = new MongoClient(uri, { maxPoolSize: 10, serverSelectionTimeoutMS: 5000 });
+    client = new MongoClient(uri, {
+      maxPoolSize: 10,
+      minPoolSize: 0,
+      maxIdleTimeMS: 60000,
+      serverSelectionTimeoutMS: 5000,
+      connectTimeoutMS: 10000,
+      socketTimeoutMS: 20000,
+      retryReads: true,
+      retryWrites: true,
+    });
     await client.connect();
     database = client.db(process.env.DB_NAME || "CaterPro");
     console.log("You successfully connected to MongoDB!");
